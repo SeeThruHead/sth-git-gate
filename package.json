@@ -1,0 +1,32 @@
+{
+  "name": "sth-git-gate",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "effect-tsgo patch",
+    "typecheck": "effect-tsgo tsrs -p tsconfig.json",
+    "lint": "oxlint src test",
+    "format": "oxfmt src test",
+    "format:check": "oxfmt --check src test",
+    "test": "bun --bun vitest run",
+    "check": "bun run format:check && bun run lint && bun run typecheck && bun run test",
+    "serve": "bun src/server/main.ts",
+    "credential": "bun src/cli/main.ts",
+    "compile": "bun build src/cli/main.ts --compile --outfile dist/sth-git-gate",
+    "compile:server": "bun build src/server/main.ts --compile --outfile dist/sth-git-gate-server"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "4.2.1",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.67.7",
+    "@effect/vitest": "4.2.1",
+    "@types/bun": "1.4.3",
+    "oxfmt": "0.73.0",
+    "oxlint": "1.91.0",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  }
+}
