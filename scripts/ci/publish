@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${IMAGE:?}" "${REGISTRY_TOKEN:?}" "${GITHUB_SHA:?}"
+registry="${IMAGE%%/*}"
+tag="$IMAGE:$GITHUB_SHA"
+printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" -u sth --password-stdin
+github_mirror="${CI_FILES_CACHE:+$CI_FILES_CACHE/github}"
+google_dl="${CI_FILES_CACHE:+$CI_FILES_CACHE/google-dl}"
+docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+  --build-arg "REVISION=${GITHUB_SHA:0:7}" \
+  --build-arg "NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org/}" \
+  --build-arg "APT_MIRROR=${CI_APT_MIRROR:-}" \
+  --build-arg "GITHUB_MIRROR=${github_mirror:-https://github.com}" \
+  --build-arg "GOOGLE_DL=${google_dl:-https://dl.google.com}" \
+  -f "${DOCKERFILE:?}" -t "$tag" -t "$IMAGE:latest" .
+docker push "$tag"
+docker push "$IMAGE:latest"
+digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$tag")"
+echo "$tag@${digest##*@}" > image.txt
+cat image.txt

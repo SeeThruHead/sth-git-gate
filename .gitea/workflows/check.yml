@@ -1,0 +1,40 @@
+name: sth-git-gate
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+
+concurrency:
+  group: sth-git-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: sthdev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Format, lint, typecheck, unit and end-to-end tests against real OpenBao and Gitea
+        run: heavy bun run check
+
+  publish:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: boat
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and publish the gate
+        env:
+          DOCKERFILE: deploy/Dockerfile
+          IMAGE: gitea.sthloc.vip/sth/sth-git-gate
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: ./scripts/ci/publish
+      - name: Deploy the gate through homelab
+        env:
+          STACK: git-gate
+          IMAGE: gitea.sthloc.vip/sth/sth-git-gate
+          GITEA_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          REVISION: ${{ github.sha }}
+        run: ./scripts/ci/reconcile

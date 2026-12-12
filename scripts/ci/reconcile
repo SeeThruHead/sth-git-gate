@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${STACK:?}" "${IMAGE:?}" "${GITEA_TOKEN:?}" "${REVISION:?}"
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=credential.helper
+export GIT_CONFIG_VALUE_0='!f() { echo username=sth; echo "password=$GITEA_TOKEN"; }; f'
+remote=https://gitea.sthloc.vip/sth
+stack="$STACK"
+pinned="$(cat image.txt)"
+git fetch -q --depth=100 "$remote/sth-git-gate.git" main
+head=$(git rev-parse FETCH_HEAD)
+newer_code() { git diff --name-only "$REVISION" "$head" | grep -qvE '^\.tickets/|\.md$'; }
+if [ "$head" != "$REVISION" ] && newer_code; then
+  echo "A newer sth-git-gate commit changes code; skipping this deployment and leaving it to that commit's run."
+  exit 0
+fi
+case "$pinned" in
+  "$IMAGE":*@sha256:*) ;;
+  *) echo "Unexpected image reference" >&2; exit 1 ;;
+esac
+workdir="$(mktemp -d)"
+git clone --depth 1 "$remote/homelab.git" "$workdir"
+cd "$workdir"
+if [ ! -f "hosts/ubuntu-docker/stacks/$stack/compose.yaml" ]; then
+  echo "Image published. Bootstrap the homelab stack $stack with this digest: $pinned"
+  exit 0
+fi
+git config user.name "sth-git-gate CI"
+git config user.email "sth-git-gate-ci@sthloc.vip"
+./scripts/ci/pin "$stack" "$IMAGE" "${pinned##*@}"
+if git diff --quiet; then
+  echo "Homelab already uses this image."
+  exit 0
+fi
+git status --short
+git add "hosts/ubuntu-docker/stacks/$stack/compose.yaml"
+git diff --cached --stat
+git commit -m "deploy: $stack@${REVISION}"
+git pull --rebase origin main
+git status --short
+git push origin HEAD:main
