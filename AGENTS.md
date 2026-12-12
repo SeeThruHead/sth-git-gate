@@ -8,7 +8,7 @@ Gitea (1.27) can't limit a token to one repo or make one expire, so the scope is
 
 1. git runs the credential helper (`sth-git-gate credential get`) with `credential.useHttpPath=true`, so the helper learns the repo.
 2. The helper takes this machine's OpenBao token (`sth-bao token`) and calls the gate's `IssueRepoToken` RPC (`/_gate/rpc`).
-3. The gate asks OpenBao who the token belongs to (`auth/token/lookup-self`, the role name is the machine) and what it may do with `git-gate/repos/<owner>/<repo>` (`sys/capabilities-self`, using the caller's own token, so the gate needs no extra privilege). `read` grants fetch, `update` grants push.
+3. The gate asks OpenBao, with its own token, who the caller's token belongs to (`auth/token/lookup`, the role name is the machine) and what it may do with `git-gate/repos/<owner>/<repo>` (`sys/capabilities`). `read` grants fetch, `update` grants push. The gate never presents the caller's token as its own: machine tokens are bound to the machines' addresses, and OpenBao would refuse them from the gate's.
 4. The gate signs a JWT (EdDSA) through OpenBao transit key `git-gate`: repo, access, machine, issued, expires (10 minutes by default). The gate never holds key material.
 5. git sends the JWT as the Basic password. The gate verifies it against transit's public keys, checks the request is git smart-HTTP or `/api/v1/repos/<owner>/<repo>/...` for that repo and access, and forwards to Gitea with its own Gitea token (read from `kv/service/git-gate/gitea-token`, the only Gitea credential).
 

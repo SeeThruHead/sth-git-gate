@@ -85,6 +85,8 @@ const gatePolicy = `
 path "transit/sign/git-gate" { capabilities = ["update"] }
 path "transit/keys/git-gate" { capabilities = ["read"] }
 path "kv/data/service/git-gate/gitea-token" { capabilities = ["read"] }
+path "auth/token/lookup" { capabilities = ["update"] }
+path "sys/capabilities" { capabilities = ["update"] }
 `
 
 const machinePolicy = `
@@ -92,8 +94,16 @@ path "git-gate/repos/sth/allowed" { capabilities = ["read", "update"] }
 path "git-gate/repos/sth/readonly" { capabilities = ["read"] }
 `
 
-const approle = Effect.fnUntraced(function* (bao: ReturnType<typeof baoCall>, name: string) {
-  yield* bao("POST", `auth/approle/role/${name}`, { token_policies: [name], token_ttl: "15m" })
+const approle = Effect.fnUntraced(function* (
+  bao: ReturnType<typeof baoCall>,
+  role: { readonly name: string; readonly tokenBoundCidrs?: ReadonlyArray<string> }
+) {
+  const name = role.name
+  yield* bao("POST", `auth/approle/role/${name}`, {
+    token_policies: [name],
+    token_ttl: "15m",
+    token_bound_cidrs: role.tokenBoundCidrs ?? []
+  })
   const roleId = yield* Effect.flatMap(
     bao("GET", `auth/approle/role/${name}/role-id`),
     Schema.decodeUnknownEffect(RoleId)
@@ -193,8 +203,8 @@ const configureOpenBao = Effect.fnUntraced(function* (baoOrigin: string, giteaTo
   yield* bao("PUT", "sys/policies/acl/git-gate", { policy: gatePolicy })
   yield* bao("PUT", "sys/policies/acl/test-machine", { policy: machinePolicy })
   yield* bao("POST", "sys/auth/approle", { type: "approle" })
-  const gate = yield* approle(bao, "git-gate")
-  const machine = yield* approle(bao, "test-machine")
+  const gate = yield* approle(bao, { name: "git-gate" })
+  const machine = yield* approle(bao, { name: "test-machine", tokenBoundCidrs: ["10.255.255.0/24"] })
   const login = yield* Effect.flatMap(
     bao("POST", "auth/approle/login", { role_id: machine.roleId, secret_id: machine.secretId }),
     Schema.decodeUnknownEffect(ClientToken)

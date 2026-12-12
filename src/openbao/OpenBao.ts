@@ -99,6 +99,8 @@ const decodeVersion = (version: string) =>
 
 const callTimeout = Duration.seconds(10)
 
+const isRefusal = (status: number) => status === 400 || status === 403
+
 const unavailable = (what: string) => (cause: unknown) =>
   new OpenBaoUnavailable({ message: `OpenBao did not answer ${what}`, cause })
 
@@ -144,23 +146,6 @@ export class OpenBao extends Context.Service<
             Effect.mapError(unavailable(call.what))
           )
 
-      const asCaller = Effect.fnUntraced(function* <A, I>(
-        call: Call<A, I> & { readonly callerToken: Redacted.Redacted<string> }
-      ) {
-        const request = HttpClientRequest.setHeader(call.request, "x-vault-token", Redacted.value(call.callerToken))
-        const response = yield* Effect.mapError(http.execute(request), unavailable(call.what))
-        if (response.status === 403) {
-          return yield* new CallerRefused({
-            message: "OpenBao refused this machine's token: log in again"
-          })
-        }
-
-        return yield* HttpClientResponse.filterStatusOk(response).pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(call.schema)),
-          Effect.mapError(unavailable(call.what))
-        )
-      })
-
       const login = anonymous({
         what: "the git-gate login",
         schema: Login,
@@ -184,12 +169,27 @@ export class OpenBao extends Context.Service<
           })
         )
 
+      const aboutCaller = Effect.fnUntraced(function* <A, I>(call: Call<A, I>) {
+        const token = yield* serviceToken
+        const request = HttpClientRequest.setHeader(call.request, "x-vault-token", token)
+        const response = yield* Effect.mapError(http.execute(request), unavailable(call.what))
+        if (isRefusal(response.status)) {
+          return yield* new CallerRefused({ message: "OpenBao doesn't accept this machine's token: log in again" })
+        }
+
+        return yield* HttpClientResponse.filterStatusOk(response).pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(call.schema)),
+          Effect.mapError(unavailable(call.what))
+        )
+      })
+
       const callerMachine = Effect.fn("OpenBao.callerMachine")(function* (callerToken: Redacted.Redacted<string>) {
-        const lookup = yield* asCaller({
+        const lookup = yield* aboutCaller({
           what: "a token lookup",
           schema: LookupSelf,
-          request: HttpClientRequest.get("/auth/token/lookup-self"),
-          callerToken
+          request: HttpClientRequest.post("/auth/token/lookup").pipe(
+            HttpClientRequest.bodyJsonUnsafe({ token: Redacted.value(callerToken) })
+          )
         })
         const machine = machineOf(lookup.data.meta)
         if (Option.isNone(machine))
@@ -202,13 +202,15 @@ export class OpenBao extends Context.Service<
         callerToken: Redacted.Redacted<string>,
         repo: RepoPath
       ) {
-        const answer = yield* asCaller({
+        const answer = yield* aboutCaller({
           what: "a capability check",
           schema: Capabilities,
-          request: HttpClientRequest.post("/sys/capabilities-self").pipe(
-            HttpClientRequest.bodyJsonUnsafe({ path: `${settings.repoPolicyPrefix}/${repo}` })
-          ),
-          callerToken
+          request: HttpClientRequest.post("/sys/capabilities").pipe(
+            HttpClientRequest.bodyJsonUnsafe({
+              token: Redacted.value(callerToken),
+              path: `${settings.repoPolicyPrefix}/${repo}`
+            })
+          )
         })
 
         return accessOf(answer.capabilities)
